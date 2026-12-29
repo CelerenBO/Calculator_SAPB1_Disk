@@ -1,0 +1,10 @@
+# Documentos internos: no subir
+*.xlsx
+*.xls
+*.xlsm
+*.csv
+*.pdf
+
+.DS_Store
+.env*
+.claude/
