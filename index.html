@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Calculadora de discos HANA</title>
-<meta name="claude:search" content="Calculadora interactiva de discos para SAP Business One sobre HANA. Se ingresa la memoria base y adicional y muestra el tamaño de cada disco, el tipo ideal, el total en GB y los bloques de 128 GB. Fondo blanco y azul con cilindros proporcionales al tamaño.">
+<meta name="claude:search" content="Calculadora interactiva de discos para SAP Business One sobre HANA. Se ingresa la memoria base y adicional y muestra el tamaño de cada disco, el tipo ideal, el total en GB, los bloques de 128 GB y los discos de Azure que hay que crear. Fondo blanco y azul con cilindros proporcionales al tamaño.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,400;0,500;0,600;1,300&display=swap">
@@ -76,6 +76,27 @@ tfoot tr+tr td{border-top:0;font-size:16px;font-weight:500}
 .types strong{font-weight:600}
 .types p{font-size:14px}
 
+.azure{background:var(--tint)}
+.azure .wrap{padding-block:clamp(32px,4.5vw,60px)}
+.vols{list-style:none;margin:22px 0 0;padding:0;display:grid;gap:8px}
+.vols li{background:#fff;padding:14px 18px;display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr) auto;gap:10px 24px;align-items:center}
+.vols b,.buy b{font-weight:600}
+.vols small{display:block;font-size:14px}
+.vols .q{text-align:right;font-weight:600;font-size:18px}
+.vols .q small{font-weight:400}
+.tiles{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.tiles span{width:66px;padding:7px 0 6px;border-radius:8px;border:1.5px solid var(--navy);text-align:center;font-weight:600;font-size:15px;line-height:1.2}
+.tiles span small{font-weight:400;font-size:13px}
+.tiles em{font-style:normal;font-weight:500;font-size:14px}
+.Premium{background:var(--navy);color:#fff}
+.Std{background:var(--blue);color:#fff}
+.HDD{background:#fff;color:var(--navy)}
+.azure h3{font-weight:600;font-size:18px;margin:34px 0 0}
+.buy{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:18px clamp(16px,3vw,40px);margin-top:14px}
+.buy div{border-top:2px solid var(--navy);padding-top:12px}
+.buy b{display:block;font-size:clamp(22px,3vw,34px);line-height:1.15}
+.buy p{font-size:14px}
+
 footer{position:relative;overflow:hidden;background:var(--navy);color:#fff}
 footer .wrap{padding-block:38px;display:flex;flex-wrap:wrap;gap:24px 40px;align-items:center}
 footer a{color:#fff;font-style:italic;font-weight:300}
@@ -97,6 +118,8 @@ footer .logo{width:140px}
   tfoot td{border:0!important}
   tfoot tr{border-top:2px solid var(--navy);padding-block:8px}
   .types{gap:12px}
+  .vols li{grid-template-columns:minmax(0,1fr) auto}
+  .vols .tiles{grid-column:1/-1;grid-row:2}
 }
 @media(max-width:600px){.title svg{display:none}}
 </style>
@@ -152,6 +175,7 @@ footer .logo{width:140px}
         <div class="figs" aria-live="polite">
           <div><b id="tot"></b><span>de disco en total</span></div>
           <div><b id="chk"></b><span>bloques de 128 GB</span></div>
+          <div><b id="azN"></b><span>discos de Azure</span></div>
         </div>
         <svg id="draw" role="img" aria-label="Tamaño de cada disco; los valores están en la tabla de detalle"></svg>
         <div class="key"><span><i style="background:#fff"></i>Base</span><span><i style="background:var(--blue)"></i>Adicional</span></div>
@@ -174,6 +198,20 @@ footer .logo{width:140px}
       <tfoot id="foot"></tfoot>
     </table>
     <div class="types" id="types"></div>
+  </div>
+</section>
+
+<section class="azure">
+  <div class="wrap">
+    <div class="head">
+      <div class="title"><svg viewBox="0 0 80 26" aria-hidden="true"><use href="#mot"/></svg><h2>Discos en Azure</h2></div>
+      <div class="acts" id="modes" role="group" aria-label="Cómo dividir"><button type="button" data-m="chunks">Bloques de 128 GB</button><button type="button" data-m="one">Un disco por partición</button></div>
+    </div>
+    <p class="note" id="azNote"></p>
+    <ul class="vols" id="vols"></ul>
+    <h3>Discos por crear</h3>
+    <div class="buy" id="buy"></div>
+    <p class="note" id="azSum"></p>
   </div>
 </section>
 </main>
@@ -215,11 +253,40 @@ function calculate(v) {
   return {rows, total, chunks, memory: v.mem + v.add};
 }
 
+// ---- Discos administrados de Azure ----
+// [número de tamaño, GiB]. Fuente: learn.microsoft.com/azure/virtual-machines/disks-types
+const TIERS = [[1,4],[2,8],[3,16],[4,32],[6,64],[10,128],[15,256],[20,512],[30,1024],[40,2048],[50,4096],[60,8192],[70,16384],[80,32767]];
+const AZURE = {   // tipo ideal del Excel -> familia de Azure (HDD empieza en S4)
+  Premium: {letter:'P', name:'Premium SSD',  min:4},
+  Std:     {letter:'E', name:'Standard SSD', min:4},
+  HDD:     {letter:'S', name:'Standard HDD', min:32},
+};
+// mode 'chunks': discos de 128 GB y el resto en el tamaño que alcance. mode 'one': un solo disco.
+function split(gb, type, mode) {
+  const {letter, min} = AZURE[type], step = mode === 'chunks' ? CHUNK : 32767, groups = [];
+  const put = (size, count) => {
+    const [n, gib] = TIERS.find(t => t[1] >= size && t[1] >= min), last = groups.at(-1);
+    if (last?.size === gib) last.count += count; else groups.push({sku: letter+n, size: gib, count, type});
+  };
+  const full = Math.floor(gb/step), rest = gb - full*step;
+  if (full) put(step, full);
+  if (rest > 0) put(rest, 1);
+  return groups;
+}
+function azure(rows, mode) {
+  const vols = rows.map(r => ({...r, disks: split(r.total, r.type, mode)}));
+  const bySku = {};
+  for (const g of vols.flatMap(v => v.disks)) (bySku[g.sku] ??= {...g, count:0}).count += g.count;
+  const order = Object.keys(AZURE);
+  const buy = Object.values(bySku).sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type) || a.size - b.size);
+  return {vols, buy, count: buy.reduce((s, g) => s + g.count, 0), size: buy.reduce((s, g) => s + g.count*g.size, 0)};
+}
+
 // ---- Interfaz ----
 const KEY = 'celeren-discos-hana';
 const $ = id => document.getElementById(id);
 const state = {...DEFAULTS};
-let result;
+let result, mode = 'chunks', az;
 
 const fmt = n => {
   const [i, d] = String(Math.round(n*100)/100).split('.');
@@ -286,27 +353,51 @@ function render() {
     const own = rows.filter(r => r.type === t);
     return `<div><strong>${t}</strong><b>${fmt(own.reduce((s, r) => s + r.total, 0))} GB</b><p>${own.map(r => r.name).join(', ')}</p></div>`;
   }).join('');
+  az = azure(rows, mode);
+  const skus = ds => ds.map(g => `${fmt(g.count)} × ${g.sku}`).join(' + ') || 'Ninguno';
+  const MAX = 24;
+  $('azN').textContent = fmt(az.count);
+  $('azNote').textContent = (mode === 'chunks'
+    ? 'Cada partición se arma con discos de 128 GB. Lo que sobra o mide menos usa el tamaño más chico que alcance.'
+    : 'Cada partición usa un solo disco: el tamaño de Azure más chico que alcance.') + ' Azure cobra cada disco por su tamaño completo.';
+  $('vols').innerHTML = az.vols.map(v => {
+    let left = MAX;
+    const n = v.disks.reduce((s, g) => s + g.count, 0);
+    const tiles = v.disks.map(g => {
+      const k = Math.min(left, g.count); left -= k;
+      return `<span class="${g.type}">${g.sku}<small>${g.size} GB</small></span>`.repeat(k);
+    }).join('');
+    return `<li><div><b>${v.name}</b><small>${v.mount}, ${fmt(v.total)} GB</small></div>
+      <div class="tiles">${tiles}${n > MAX ? `<em>y ${fmt(n-MAX)} más</em>` : ''}</div>
+      <div class="q">${skus(v.disks)}<small>${AZURE[v.type].name}</small></div></li>`;
+  }).join('');
+  $('buy').innerHTML = az.buy.map(g => `<div><b>${fmt(g.count)} × ${g.sku}</b><p>${AZURE[g.type].name}, ${g.size} GB cada uno</p></div>`).join('');
+  $('azSum').textContent = `${fmt(az.count)} discos con ${fmt(az.size)} GB de capacidad para ${fmt(total.total)} GB calculados.`;
+  for (const b of document.querySelectorAll('#modes button')) b.setAttribute('aria-pressed', b.dataset.m === mode);
   for (const b of document.querySelectorAll('.chips button'))
     b.setAttribute('aria-pressed', valid(state[b.parentNode.dataset.for]) && +state[b.parentNode.dataset.for] === +b.dataset.v);
   draw();
 }
 
-function load(o) { for (const k in state) if (typeof o?.[k] === 'string') state[k] = o[k]; render(); }
-function set(o) { Object.assign(state, o); try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} render(); }
+function load(o) { if (o?.mode === 'one') mode = 'one'; for (const k in state) if (typeof o?.[k] === 'string') state[k] = o[k]; render(); }
+function set(o) { Object.assign(state, o); try { localStorage.setItem(KEY, JSON.stringify({...state, mode})); } catch {} render(); }
 
 document.addEventListener('input', e => { if (e.target.id in state) set({[e.target.id]: e.target.value}); });
 document.addEventListener('click', e => {
   const b = e.target.closest('.chips button');
   if (b) set({[b.parentNode.dataset.for]: b.dataset.v});
+  const m = e.target.closest('#modes button');
+  if (m) { mode = m.dataset.m; set({}); }
 });
-$('reset').addEventListener('click', () => set(DEFAULTS));
+$('reset').addEventListener('click', () => { mode = 'chunks'; set(DEFAULTS); });
 let timer;
 $('copy').addEventListener('click', async () => {
-  const {rows, total, chunks, memory} = result;
+  const {total, chunks, memory} = result;
   const line = (a, o) => [...a, fmt(o.base), fmt(o.add), fmt(o.total)].join('\t');
-  const text = [`Memoria HANA total: ${fmt(memory)} GB`, ['Disco','Partición','Tipo ideal','Base (GB)','Adicional (GB)','Total (GB)'].join('\t'),
-    ...rows.map(r => line([r.name, r.mount, r.type], {base:r.base, add:r.add, total:r.total})),
-    line(['TOTAL','',''], total), line(['Bloques de 128 GB','',''], chunks)].join('\n');
+  const text = [`Memoria HANA total: ${fmt(memory)} GB`, ['Disco','Partición','Tipo ideal','Base (GB)','Adicional (GB)','Total (GB)','Discos de Azure'].join('\t'),
+    ...az.vols.map(r => line([r.name, r.mount, r.type], r) + '\t' + (r.disks.map(g => `${g.count} × ${g.sku} (${g.size} GB)`).join(' + ') || 'Ninguno')),
+    line(['TOTAL','',''], total), line(['Bloques de 128 GB','',''], chunks),
+    '', 'Discos por crear en Azure', ...az.buy.map(g => [`${g.count} × ${g.sku}`, AZURE[g.type].name, g.size + ' GB'].join('\t'))].join('\n');
   let m = 'Copiado';
   try { await navigator.clipboard.writeText(text); } catch { m = 'No se pudo copiar'; }
   $('copy').textContent = $('msg').textContent = m;

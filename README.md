@@ -22,4 +22,16 @@ La tipografía Montserrat se carga desde Google Fonts, así que necesita interne
 - Bloques de 128 GB = total / 128.
 - Con 128 GB de memoria: 1248 GB en total y 9,75 bloques.
 
-Las reglas están al inicio del script de `index.html`, en `DISKS`.
+## Discos de Azure
+
+| Tipo ideal | Familia de Azure |
+|---|---|
+| Premium | Premium SSD (P) |
+| Std | Standard SSD (E) |
+| HDD | Standard HDD (S) |
+
+- **Bloques de 128 GB:** divide cada partición en discos de 128 GB; el resto usa el tamaño más chico que alcance.
+- **Un disco por partición:** usa el tamaño de Azure más chico que alcance.
+- Tamaños según https://learn.microsoft.com/azure/virtual-machines/disks-types
+
+Las reglas están al inicio del script de `index.html`, en `DISKS`, y los tamaños de Azure en `TIERS`.
